@@ -34,7 +34,7 @@ onmessage = async ({ data: { pcm, model, language } }) => {
     await load(model);
     const parts = chunks(p.db), words = [], floor = quantile(p.db, 0.05) + 5;
     for (const [i, [a, b]] of parts.entries()) {
-      postMessage({ step: 'words', done: i, total: parts.length, text: words.slice(-14).map((w) => w.w).join(' ') });
+      postMessage({ step: 'words', done: i, total: parts.length, at: a, words: tidy(words, p.db) });
       // Whisper invents text on silence, so skip chunks with no speech in them.
       if (!p.db.subarray(a * 100, b * 100).some((d) => d > floor + 4)) continue;
       const audio = pcm.subarray(Math.round(a * 16000), Math.round(b * 16000)), opt = { language, task: 'transcribe' };

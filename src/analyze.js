@@ -1,25 +1,10 @@
 // Words + voice -> units, sections, checklist scores, tips, gaps. Pure functions, no DOM.
 import { HOP, median, quantile } from './prosody.js';
+import { has, MODES, NUM } from './modes.js';
+import { insights } from './insights.js';
 
 export const SECTIONS = ['hook', 'problem', 'solution', 'market', 'traction', 'model', 'team', 'ask', 'other'];
-export const CRITERIA = ['Problem', 'Solution', 'Traction', 'Ask', 'Delivery'];
-
-const rx = (latin, dev) => new RegExp(`\\b(?:${latin})\\b${dev ? `|${dev}` : ''}`, 'i');
-// Romanised Hindi has no fixed spelling (banaya, banaaya; hazaar, hajaar). Match the text as written plus a folded copy; Hindi words below use the folded form.
-const fold = (s) => s.toLowerCase().replace(/a{2,}/g, 'a').replace(/ee|ii/g, 'i').replace(/oo|uu/g, 'u').replace(/chh/g, 'ch').replace(/ph/g, 'f').replace(/z/g, 'j').replace(/\bhum(?=ne|ar|en|ko|\b)/g, 'ham').replace(/\bpeh/g, 'pah');
-const has = (u, re) => re.test((u.hay ??= `${u.text}\n${fold(u.text)}`));
-const NUM = rx('\\d[\\d,.]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|lakhs?|crores?|hajar|percent|half|tin|char|panch|che|chah|ath|nau|das|dus|gyarah|barah|pandrah|bis|tis|chalis|pachas|sattar|assi|nabbe|sau|karod|pratishat', '[०-९]|लाख|करोड़|हज़ार|हजार|प्रतिशत|सौ');
-const MONEY = rx('rupees?|rs|inr|dollars?|usd|lakhs?|crores?|million|billion|\\d+k|rupa?y?e|rupaye|rupay|karod', '[₹$€£]|रुपये|करोड़|लाख');
-const TIME = rx('days?|weeks?|months?|quarters?|years?|since|january|february|march|april|june|july|august|september|october|november|december|20[2-3]\\d|mahin\\w*|sal|salon|hafte|hafton', 'महीने|साल|हफ्ते');
-const LEX = {
-  problem: [[rx('problems?|pain|struggl\\w*|suffer\\w*|wast(?:e|ed|es|ing)|los(?:e|es|ing)|frustrat\\w*|broken|difficult|expensive|unable|cannot|can\'t|stuck|dikkat|pareshan\\w*|samasya|mushkil|nuksan|barbad', 'समस्या|परेशान|दिक्कत|मुश्किल|नुकसान'), 2], [rx('every (?:day|year|month|week)|still|manual(?:ly)?|because|har (?:din|sal|mahine)|today|interviewed|spoke (?:to|with)|bat ki|puch?a'), 0.7]],
-  solution: [[rx('solution|solves?|we (?:built|build|made|created|developed)|our (?:app|platform|product|tool|system|device|software)|introducing|hamar[ai] (?:app|platform|product|device)|bana(?:ya|yi|ye|i|e)|taiyar ki\\w*|samadhan', 'समाधान|बनाया|बनाई|हमारा ऐप|हमारी ऐप'), 2], [rx('automatic\\w*|scans?|works? by|using|connects?|predicts?|one tap|simply|unlike|instead of|features?'), 0.9]],
-  market: [[rx('market|tam|sam|som|industry|opportunity|segment|bajar|market size', 'बाज़ार|बाजार|मार्केट'), 2.2], [rx('billion|there are|worldwide|across india|globally|growing at|cagr'), 1]],
-  traction: [[rx('traction|paying|pilots?|sign(?:ed)? ?ups?|active users?|repeat|retention|launched|grew|growth|month on month|waitlist|orders|already (?:have|using)|abhi tak|ab tak|grahak\\w*|kharid\\w*|badh rah\\w*|sold|doubled|tripled', 'अब तक|ग्राहक|खरीद|बढ़ रह'), 2], [rx('users?|customers?|shops? (?:use|pay)|revenue|sales|so far|pich[ae]?le|last (?:month|quarter|year)|in (?:the )?(?:last|past)'), 1]],
-  model: [[rx('business model|we charge|charge|subscription|commission|per (?:month|user|order|shop|seat|transaction)|pricing|margins?|we (?:make|earn) money|unit economics|freemium|kamate|kamai|kamate hain', 'कमीशन|सब्सक्रिप्शन'), 2.2]],
-  team: [[rx('team|co-?founders?|my name is|i am an? |i\'m an? |years of experience|previously|worked (?:at|in|for)|engineers?|advisors?|background|mera nam|kam kiya|anubhav', 'टीम|मेरा नाम'), 2]],
-  ask: [[rx('raising|raise|seeking|asking for|we (?:need|are looking for)|looking for|investment|invest|funding|seed round|equity|chahi?y?e|chahte|nivesh', 'निवेश|चाहिए|फंडिंग'), 2.2], [rx('will use|use (?:this|the) (?:money|fund\\w*)|runway|join us|help us|to hire|jisse|karenge|lagaye?nge', 'जिससे|करेंगे'), 1.2]],
-};
+export const CRITERIA = MODES.pitch.criteria;
 
 const DEV = /[\u0900-\u097F]/;
 export function syllables(w) {
@@ -52,14 +37,15 @@ export function toUnits(words) {
 }
 
 // Viterbi over sentence labels: keywords score each label, switching costs, going backwards costs more.
-export function tagSections(units) {
-  const n = SECTIONS.length;
+export function tagSections(units, mode = 'pitch') {
+  const n = SECTIONS.length, { lex, labels } = MODES[mode];
   let prev = null;
   const back = units.map((u, i) => {
     const em = SECTIONS.map((s) => {
       if (s === 'other') return 0.25;
       if (s === 'hook') return i === 0 ? 1.6 : i === 1 ? 0.5 : 0;
-      return Math.min(4, LEX[s].reduce((t, [re, w]) => t + (has(u, re) ? w : 0), 0));
+      if (!lex[s] || !labels[s]) return -9;
+      return Math.min(4, lex[s].reduce((t, [re, w]) => t + (has(u, re) ? w : 0), 0));
     });
     if (!prev) { prev = em; return null; }
     const b = [], next = em.map((e, j) => {
@@ -102,44 +88,20 @@ function features(ws, f0, db, base) {
 // Starting guide only: sensible defaults, not research findings. Replaced by your own top quarter once 8 pitches are rated.
 export const GUIDE = {
   source: 'default',
-  share: { hook: 0.08, problem: 0.17, solution: 0.22, market: 0.1, traction: 0.16, model: 0.1, team: 0.08, ask: 0.09 },
+  share: MODES.pitch.share,
   wpm: [120, 170], range: [5, 14], pauses: [6, 20],
-};
-
-const CHECKS = {
-  Problem: [
-    ['States a problem', (c) => c.find('problem')],
-    ['Says who has it', (c) => c.find('problem', rx('farmers?|shops?|shopkeepers?|students?|patients?|doctors?|teachers?|parents?|women|men|people|owners?|founders?|teams?|companies|businesses|sellers?|drivers?|workers?|kisan\\w*|dukandar\\w*|customers?|stores?|hospitals?|schools?|restaurants?|log|logon|chatr\\w*|marij\\w*|parivar\\w*|mahila\\w*', 'किसान|दुकानदार|लोग|छात्र')), 'Name the exact person with the problem in one phrase, such as “small grocery shop owners in tier-2 cities”.'],
-    ['Puts a number on it', (c) => c.find('problem', NUM), 'Add what the problem costs that person: rupees, hours or orders lost per week.'],
-    ['Gives proof', (c) => c.find('problem', rx('survey\\w*|interview\\w*|spoke|talked|asked|visited|study|studies|report\\w*|according|research|data|found that|bat ki|puch?a', 'सर्वे|बात की')) || c.find('hook', rx('survey\\w*|interview\\w*|spoke|visited|asked')), 'Say how you know it is real: “we interviewed 40 owners and 31 said the same thing”.'],
-  ],
-  Solution: [
-    ['Says what you built', (c) => c.find('solution')],
-    ['Explains how it works', (c) => c.find('solution', rx('using|uses?|by|through|scans?|automatic\\w*|connects?|predicts?|sends?|tracks?|tells?|app|whatsapp|camera|sensors?|ai|model|se|karta|karti|batat[aie]|bhejt[aie]', 'ऐप|से')), 'Add one plain sentence on how it works, from what the user does to what they get.'],
-    ['Beats the alternative', (c) => c.find('solution', rx('unlike|instead|better|faster|cheaper|compared|than|only one|no other|without|alternative\\w*|competitors?|others?|sast[aie]|behtar|bina|tej', 'बेहतर|सस्ता')), 'Name what people use today and say why yours beats it.'],
-    ['Puts a number on the benefit', (c) => c.find('solution', NUM), 'Quantify the gain: “cuts stock-outs by 30%” beats “reduces stock-outs”.'],
-  ],
-  Traction: [
-    ['Names a real metric', (c) => c.find('traction', rx('paying|users?|customers?|revenue|orders?|pilots?|shops?|stores?|downloads?|sign ?ups?|sales|retention|mrr|arr|waitlist|clients?|dukan\\w*|grahak\\w*', 'ग्राहक|यूज़र|दुकान')), 'Name one metric that shows use or payment: paying customers, revenue or weekly active users.'],
-    ['Gives the number', (c) => c.find('traction', NUM), 'Replace “people are interested” with a count, even a small one.'],
-    ['Gives the period', (c) => c.find('traction', TIME), 'Say over what period you got that number, such as “in the last 8 weeks”.'],
-    ['Shows the trend', (c) => c.find('traction', rx('grew|grow\\w*|doubled|tripled|increas\\w*|up from|from .{1,24} to|month on month|week on week|every (?:week|month)|badh\\w*|dug[u]?na|pahle (?:sirf|bas|keval)', 'बढ़|दोगुना')), 'Show direction: “from 12 to 40 shops in two months”.'],
-  ],
-  Ask: [
-    ['Makes a clear ask', (c) => c.find('ask'), 'End with one clear request. Without it, the listener does not know what to do next.'],
-    ['States the amount', (c) => c.find('ask', MONEY), 'State the exact amount you want to raise.'],
-    ['Says how it will be used', (c) => c.find('ask', rx('hir(?:e|ing)|to higher|use|used|spend|build|expand|marketing|engineers?|sales|team|launch|inventory|develop\\w*|karenge|lagaye?nge|kharch', 'करेंगे')), 'Split the money into two or three uses, such as “60% engineers, 40% sales”.'],
-    ['Ties it to a milestone', (c) => c.find('ask', rx('reach|months|runway|by (?:the end|next|20)|milestone|goal|target|until|get to|within|pahunch\\w*|tak|lakshya', 'तक|महीने')), 'Say what the money gets you to: “500 paying shops in 12 months”.'],
-  ],
 };
 
 export function defaultScore(r) {
   const { units, voice, guide } = r, live = units.filter((u) => u.section !== 'skip');
   const c = {
     find: (sec, re) => live.find((u) => u.section === sec && (!re || has(u, re))),
+    any: (re) => live.find((u) => has(u, re)),
+    early: (sec, s) => live.find((u) => u.section === sec && u.words[0].s - live[0].words[0].s <= s),
+    twice: (sec) => { const l = live.filter((u) => u.section === sec); return l.length > 1 && l.at(-1).words[0].s - l[0].words[0].s > 15 ? l.at(-1) : undefined; },
   };
-  const out = CRITERIA.slice(0, 4).map((name) => {
-    const checks = CHECKS[name].map(([label, test, tip]) => {
+  const M = MODES[r.mode], out = M.criteria.slice(0, 4).map((name) => {
+    const checks = M.checks[name].map(([label, test, tip]) => {
       const u = test(c);
       return { label, ok: !!u, tip, quote: u?.text, t: u?.words[0].s };
     });
@@ -166,17 +128,17 @@ const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 export { fmt };
 
 function gaps(r) {
-  const g = r.guide, list = [];
+  const g = r.guide, list = [], cap = (s) => MODES[r.mode].labels[s] || s;
   for (const [s, want] of Object.entries(g.share)) {
     const got = r.share[s] || 0;
-    if (Math.abs(got - want) > 0.03) list.push({ size: got ? Math.abs(Math.log2(got / want)) : 2.5, text: got ? `${cap(s)} takes ${pct(got)} of your time; the guide is about ${pct(want)}.` : `No ${s} section found; the guide gives it about ${pct(want)}.` });
+    if (Math.abs(got - want) > 0.03) list.push({ size: got ? Math.abs(Math.log2(got / want)) : 2.5, text: got ? `${cap(s)} takes ${pct(got)} of your time; the guide is about ${pct(want)}.` : `No ${cap(s).toLowerCase()} section found; the guide gives it about ${pct(want)}.` });
   }
   const band = (v, [a, b], name, unit) => { if (v < a || v > b) list.push({ size: 1.5 * Math.abs(Math.log2(Math.max(v, 0.1) / (v < a ? a : b))) + 0.6, text: `${name} is ${v.toFixed(0)} ${unit}; the guide is ${a.toFixed(0)} to ${b.toFixed(0)}.` }); };
   band(r.voice.wpm, g.wpm, 'Pace', 'words a minute'); band(r.voice.range, g.range, 'Pitch range', 'semitones'); band(r.voice.pausesPerMin, g.pauses, 'Pausing', 'pauses a minute');
   return list.sort((a, b) => b.size - a.size).slice(0, 3);
 }
-const cap = (s) => (s === 'model' ? 'Business model' : s[0].toUpperCase() + s.slice(1)), pct = (v) => `${Math.round(v * 100)}%`;
-export { cap, pct };
+const pct = (v) => `${Math.round(v * 100)}%`;
+export { pct };
 
 function tips(r) {
   const out = [], order = [...r.scores].sort((a, b) => a.score - b.score);
@@ -192,10 +154,13 @@ function tips(r) {
 
 // rec: { words, f0, db, units?, llm? }. Re-run freely after a hand edit; nothing here needs the audio again.
 export function analyze(rec, guide = GUIDE) {
+  const mode = MODES[rec.mode] ? rec.mode : 'pitch';
+  if (guide.source === 'default') guide = { ...guide, share: MODES[mode].share };
   const words = cleanWords(rec.words);
   const units = (rec.units || toUnits(words)).map(({ words: ws, text, section }) => ({ words: ws, text, section }));
   if (!units.length) throw new Error('No words were found in this recording.');
-  tagSections(units);
+  for (const u of units) if (u.section !== 'skip' && !MODES[mode].labels[u.section]) u.section = undefined;
+  tagSections(units, mode);
   const own = units.filter((u) => u.section !== 'skip'), used = own.length ? own : units, all = used.flatMap((u) => u.words);
   const vf = [], vd = [];
   for (const w of all) { for (const h of slice(rec.f0, w.s, w.e)) if (h > 0) vf.push(h); vd.push(...slice(rec.db, w.s, w.e)); }
@@ -215,14 +180,15 @@ export function analyze(rec, guide = GUIDE) {
   used.forEach((u, i) => { time[u.section] = (time[u.section] || 0) + ((used[i + 1]?.words[0].s ?? u.words.at(-1).e) - u.words[0].s); });
   const total = Object.values(time).reduce((a, b) => a + b, 0) || 1;
   const r = {
-    units, base, dur, guide, share: Object.fromEntries(Object.entries(time).map(([k, v]) => [k, v / total])),
+    mode, units, base, dur, guide, share: Object.fromEntries(Object.entries(time).map(([k, v]) => [k, v / total])),
     voice: { wpm: (all.length / dur) * 60, range: st.length ? quantile(st, 0.9) - quantile(st, 0.1) : 0, pausesPerMin: (between.filter((g) => g > 0.3).length / dur) * 60, syl: median(used.map((u) => u.f.syl)) },
     odd: words.filter((w) => w.odd).length / words.length,
   };
   r.scores = defaultScore(r);
   if (rec.llm) r.scores = r.scores.map((s) => (rec.llm[s.name] ? { ...s, rule: s.score, ...rec.llm[s.name] } : s));
   r.overall = r.scores.reduce((t, s) => t + s.score, 0) / r.scores.length;
-  r.gaps = gaps(r); r.tips = tips(r);
+  r.gaps = gaps(r); r.tips = tips(r); r.words = all;
+  Object.assign(r, insights(r));
   if (rec.llm) r.tips = r.tips.map((t) => (rec.llm[t.from]?.tip ? { ...t, text: rec.llm[t.from].tip, quote: null } : t)).filter((t, i, a) => a.findIndex((x) => x.text === t.text) === i);
   return r;
 }

@@ -1,33 +1,62 @@
 # Pitch Analyzer
 
-Upload or record a startup pitch in English, Hindi or Hinglish. Get a 3D view of every word, section scores with quoted evidence, three fixes, and a study mode that checks the scores against human ratings.
+Paste a video link, upload a file or record yourself. See every word as a ring of light, get scores with quoted proof, the questions you are likely to be asked, and a stronger next draft. Works in English, Hindi and Hinglish.
 
-Everything runs in the browser. There is no server, database, or upload.
+**Live:** https://pitch-analyzer-one.vercel.app
 
-    npm install && npm run dev     # develop
-    npm test                       # unit tests
-    python tests/praat_check.py x.wav   # compare the pitch tracker with real Praat (16 kHz mono WAV)
+## What you get
 
-## What changed from the blueprint, and why
+- **Scores for four kinds of talk:** startup pitch, sales pitch, interview answer, talk or video. Switch after analysis and it rescores at once.
+- **Three things to fix first**, each with the line it is about and a "Say it again" button that measures your new take against the old one.
+- **Timeline** of pitch and loudness, with the flat, rushed and strong stretches marked.
+- **Your words:** how you open, seconds until the problem and the product, fillers and hedges, and which numbers you stressed.
+- **Likely questions**, built from what you left out, and **a next draft** from your own lines with gaps marked.
+- **Comparison** with your earlier talks, JSON export and print to PDF.
+- **Optional second opinion from Claude** with your own API key. Only the transcript and voice tags are sent.
 
-| Blueprint | Here | Why |
+## Which links work
+
+| Link | How it works | Where |
 |---|---|---|
-| FastAPI, Postgres, GPU | Browser only, installable web app | No hosting cost, no stored voices, runs on any platform |
-| faster-whisper large-v3 | Whisper base, small, or Oriserve Hinglish (8-bit) | 76 MB instead of about 3 GB. Less accurate, so words are editable |
-| Praat, fixed 75 to 500 Hz | JS tracker, range fitted to the speaker | A fixed range causes octave errors |
-| Voice tags from thirds only | Thirds plus absolute range | Thirds alone give a monotone speaker "high" tags |
-| LLM judge only | Fixed checklist, with Claude as an option | Repeatable and free by default |
-| LLM quotes trusted | Quotes checked against the transcript | Invented evidence is dropped |
+| Video or audio files, public Google Drive and Dropbox links, pages that publish their file | Downloaded through `api/media.js`, up to 300 MB | Any browser |
+| YouTube, Vimeo, Loom, TikTok, Instagram, Facebook, X, LinkedIn, Dailymotion, Wistia | Plays in the page while the app listens to the tab, in real time | Chrome or Edge on a computer |
+| Anything else you can play | Open it in another tab and share that tab | Chrome or Edge on a computer |
 
-## Files
+These sites do not hand out their video files, and downloading from YouTube breaks its terms, so the app listens instead. Phones, Safari and Firefox cannot capture tab sound. Upload the file there. Copy-protected video cannot be captured.
 
-`prosody.js` voice, `work.js` speech-to-text, `analyze.js` sections and scores, `llm.js` Claude judge, `stats.js` study metrics, `scene.js` 3D, `main.js` interface, `store.js` saved pitches.
+## Privacy
 
-## Not validated yet
+Speech recognition and voice analysis run in your browser. Files and recordings stay on your device. Links to video files pass through the server and are not stored. Analyse talks that are yours or that you may analyse.
 
-- The Hinglish model was tested on synthetic Hindi voices only, never on a real person. On a script it had not been tuned on, 9 of 10 sections were right.
-- Section tagging passes only invented scripts. The blueprint asks for macro-F1 of 0.7 on 30 hand-tagged pitches.
-- The time and pace guide is a set of sensible defaults, not research. It switches to your own best quarter after eight rated pitches.
-- Hindi is written in Roman letters. The larger Whisper model that writes Devanagari took over 200 s for a 52 s pitch and used 2.2 GB of memory, so it was left out.
-- One speaker is assumed. Mark a judge's lines as "Leave out".
-- Claude scoring uses a model that needs 30-day data retention on the Anthropic account. If a request is refused, it falls back to another Claude model.
+## Limits
+
+- Scores come from a fixed checklist and have **not** been checked against human judges. Use "Rate this talk" to collect ratings and see how well the scores agree.
+- The speech model often leaves out "um" and "uh", so filler counts can be low.
+- Section labels can be wrong. Change them in the transcript and everything updates.
+
+## Run it
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+```bash
+npm test
+```
+
+## How it is built
+
+| File | Job |
+|---|---|
+| `src/work.js` | Whisper in a worker, one chunk at a time |
+| `src/prosody.js` | Pitch and loudness tracker |
+| `src/analyze.js`, `src/modes.js` | Section labels, scores and the checks for each kind of talk |
+| `src/insights.js` | Moments, words, numbers, questions, draft and comparison |
+| `src/scene.js` | The ring, drawn with three.js |
+| `src/links.js`, `api/media.js` | Link handling, tab listening and the guarded download relay |
+
+The relay only returns audio and video, only answers this site, and refuses private network addresses at the moment of connecting. Deploy to Vercel with no settings.
