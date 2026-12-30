@@ -3,60 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Pitch Analyzer: see how your pitch sounds</title>
-<meta name="description" content="Upload or record a startup pitch in English, Hindi or Hinglish. See every word in 3D, get section scores with quoted evidence and three fixes. Audio stays on your device.">
-<meta name="theme-color" content="#1f3fe0">
+<title>Pitch Analyzer: see how you sound</title>
+<meta name="description" content="Paste a video link, upload a file or record yourself. See every word as light, get scores with quoted proof, likely questions and a stronger next draft. English, Hindi and Hinglish.">
+<meta name="theme-color" content="#0c0a3a">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/src/style.css">
 </head>
-<body>
+<body data-state="start">
 <header>
   <a href="/" class="brand">Pitch Analyzer</a>
-  <nav>
-    <button id="install" hidden>Install app</button>
-    <button id="openLib">My pitches</button>
-  </nav>
+  <nav><button id="install" hidden>Install app</button><button id="openLib">My talks</button></nav>
 </header>
 <main>
-  <section id="stage" aria-label="3D view of the pitch">
+  <section id="stage" aria-label="Your talk as a ring of words">
     <canvas id="view" aria-hidden="true"></canvas>
-    <div id="intro">
-      <h1>See how your pitch sounds</h1>
-      <p>Each block is a word. Taller is higher pitch, deeper is louder, gaps are pauses.</p>
+    <div id="core"><video id="video" playsinline preload="auto" hidden></video><div id="embed" hidden></div><p id="word" aria-hidden="true"></p></div>
+
+    <div id="panel">
       <form id="start">
-        <label for="lang">Language you speak</label>
-        <select id="lang"></select>
-        <label class="tick"><input type="checkbox" id="consent"> This is my voice, or I have the speaker’s permission</label>
-        <div class="go">
-          <button type="button" id="pick" class="main">Choose a recording</button>
-          <button type="button" id="rec">Record now</button>
-        </div>
+        <h1>See how you sound</h1>
+        <p>Paste a video link or add a file. You get what landed, what didn’t, and a stronger next draft.</p>
+        <fieldset id="modes"><legend>What is it?</legend><label><input type="radio" name="mode" value="pitch" checked><span>Startup pitch</span></label><label><input type="radio" name="mode" value="sales"><span>Sales pitch</span></label><label><input type="radio" name="mode" value="interview"><span>Interview answer</span></label><label><input type="radio" name="mode" value="talk"><span>Talk or video</span></label></fieldset>
+        <div class="link"><label for="link" class="off">Video link</label><input id="link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="YouTube, Drive, Vimeo, any link"><button class="main">Analyse</button></div>
+        <div class="go"><button type="button" id="pick">Upload a file</button><button type="button" id="rec">Record</button><button type="button" id="tabBtn" hidden>Listen to a tab</button></div>
         <input type="file" id="file" accept="audio/*,video/*" hidden>
         <p id="msg" role="alert"></p>
-        <p class="small">Audio stays on this device. The first run downloads a speech model once.</p>
+        <label class="lang">Spoken in <select id="lang"></select></label>
+        <p class="small">Files and recordings stay on this device. Links to video files pass through the server and are not kept. Use talks that are yours or that you may analyse.</p>
       </form>
-      <div id="busy" hidden>
-        <p id="stepName" role="status"></p>
-        <div class="bar"><i id="stepBar"></i></div>
-        <p id="stepText" class="small"></p>
-        <button type="button" id="stop">Cancel</button>
+      <div id="tab" hidden>
+        <h2 id="tabTitle"></h2><p id="tabWhy"></p><ol id="tabSteps"></ol>
+        <p id="tabMsg" role="alert"></p>
+        <div class="go"><button type="button" id="listen" class="main">Listen</button><a id="tabOpen" class="btn" target="_blank" rel="noopener">Open the video</a><button type="button" id="tabBack">Back</button></div>
       </div>
+      <div id="busy" hidden>
+        <h2 id="stepName" role="status"></h2><div class="bar"><i id="stepBar"></i></div>
+        <p id="stepText"></p><button type="button" id="stop">Cancel</button>
+      </div>
+      <div id="done" hidden></div>
     </div>
+
+    <aside id="live" aria-label="Voice readouts"></aside>
+    <p id="caption"></p>
     <div id="tip3d" hidden></div>
     <div id="player">
       <button id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
+      <div id="rail"><div id="parts" aria-hidden="true"></div><input type="range" id="seek" min="0" max="100" step="0.01" value="0" aria-label="Position in the talk"></div>
       <output id="clock">0:00</output>
-      <input type="range" id="seek" min="0" max="100" step="0.01" value="0" aria-label="Position in the pitch">
-      <button id="follow" aria-pressed="true">Follow</button>
-      <span class="zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></span>
     </div>
   </section>
   <article id="report" aria-live="off"></article>
 </main>
-<footer><p>Scores show how clear and well delivered a pitch is. They cannot tell you whether you will get funded.</p></footer>
+<footer><p>Scores show how clear and well delivered a talk is. They cannot tell you whether you will get the money, the sale or the job.</p></footer>
 
 <dialog id="lib" aria-labelledby="libTitle">
-  <form method="dialog"><h2 id="libTitle">My pitches</h2><button aria-label="Close">Close</button></form>
+  <form method="dialog"><h2 id="libTitle">My talks</h2><button aria-label="Close">Close</button></form>
   <div id="libList"></div>
   <div id="study"></div>
   <p class="row"><button id="exportAll">Export all as JSON</button><button id="importBtn">Import JSON</button><input type="file" id="importFile" accept="application/json,.json" hidden></p>
@@ -64,13 +65,13 @@
 
 <dialog id="ai" aria-labelledby="aiTitle">
   <form method="dialog"><h2 id="aiTitle">Score with Claude</h2><button aria-label="Close">Close</button></form>
-  <p>The built-in score is a fixed checklist. Claude reads for meaning, scoring each criterion three times and keeping the middle result.</p>
-  <p>This sends the transcript and voice tags to Anthropic, never the audio. It makes 15 calls, roughly $0.20 for a three-minute pitch, billed to your key.</p>
+  <p>The built-in score is a fixed checklist. Claude reads for meaning. It scores each criterion three times and keeps the middle result, then writes harder questions and a full rewrite.</p>
+  <p>This sends the transcript and voice tags to Anthropic, never the audio or video. It makes 16 calls, roughly $0.25 for a three-minute talk, billed to your key.</p>
   <label for="key">Anthropic API key</label>
   <input id="key" type="password" autocomplete="off" spellcheck="false">
   <p class="small">Kept in memory only and forgotten when you close this tab.</p>
   <p id="aiMsg" role="status"></p>
-  <button id="aiGo" class="main">Score this pitch</button>
+  <button id="aiGo" class="main">Score this talk</button>
 </dialog>
 <script type="module" src="/src/main.js"></script>
 </body>

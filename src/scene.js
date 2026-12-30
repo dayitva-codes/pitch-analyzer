@@ -1,166 +1,126 @@
-// The 3D view. One block per word: height = pitch, depth = loudness, gap = pause, colour = section.
-import {
-  AmbientLight, CanvasTexture, Color, DirectionalLight, HemisphereLight, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Object3D,
-  PCFShadowMap, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShadowMaterial, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
-} from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+// The talk as a ring of light, turning like a record under a needle. One bar per word:
+// length = pitch, depth = loudness, gap = pause, colour = section. Long talks wind into a spiral groove.
+import { AdditiveBlending, BoxGeometry, BufferAttribute, CanvasTexture, Color, Group, InstancedMesh, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, Sprite, SpriteMaterial, SRGBColorSpace, Vector2, WebGLRenderer } from 'three';
 
-const X = 3, ROW = 6.8; // units per second, units between rows
+const R = 6, TAU = Math.PI * 2, FULL = 0.965; // the unused part of the turn separates the end from the start
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-export function createScene(canvas, { colors, onPick, onHover, inset }) {
+export function createScene(canvas, { colors, labels, onPick, onHover, onScrub, inset, onLayout }) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  // No GPU acceleration: skip the intro animation, shadows and extra resolution.
   const probe = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
   const gpu = probe && probe.getParameter(probe.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? probe.RENDERER), soft = !probe || /swiftshader|llvmpipe|software|basic render/i.test(gpu);
   probe?.getExtension('WEBGL_lose_context')?.loseContext();
   const renderer = new WebGLRenderer({ canvas, antialias: !soft, alpha: true });
   renderer.setPixelRatio(soft ? 1 : Math.min(devicePixelRatio, 2));
-  renderer.shadowMap.enabled = !soft; renderer.shadowMap.type = PCFShadowMap;
-  const scene = new Scene(), cam = new PerspectiveCamera(30, 1, 0.5, 900), ctl = new OrbitControls(cam, canvas);
-  Object.assign(ctl, { enableDamping: !still, maxPolarAngle: 1.45, minDistance: 8, maxDistance: 320, zoomToCursor: true, enableZoom: false });
-  canvas.style.touchAction = 'pan-y'; // let phones scroll past the canvas; sideways drags still turn the view
-  const sun = new DirectionalLight('#fff4e0', 2.7);
-  sun.castShadow = !soft; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.06; sun.shadow.radius = 4; sun.shadow.autoUpdate = false; // blocks stand still, so draw shadows only when they change
-  scene.add(new HemisphereLight('#ffffff', '#3a55ff', 1.5), new AmbientLight('#ffffff', 0.35), sun, sun.target);
-  const floor = new Mesh(new PlaneGeometry(1400, 1400), new ShadowMaterial({ opacity: 0.32, color: '#04104f' }));
-  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; if (!soft) scene.add(floor);
-  const paintOf = (o) => (soft ? new MeshLambertMaterial({ color: o.color ?? '#ffffff' }) : new MeshStandardMaterial(o));
-  const ball = new Mesh(new SphereGeometry(0.42, 24, 16), paintOf({ color: '#ffffff', roughness: 0.25 }));
-  ball.visible = false; scene.add(ball);
+  const scene = new Scene(), cam = new PerspectiveCamera(30, 1, 1, 200), tilt = new Group(), disc = new Group();
+  scene.add(tilt); tilt.add(disc); canvas.style.touchAction = 'pan-y';
 
-  const o = new Object3D(), geo = new RoundedBoxGeometry(1, 1, 1, 3, 0.09), mat = paintOf({ roughness: 0.55 });
-  let mesh, texts = [], W = [], rowS = 14, size = [40, 40], t0 = 0, grow = 1, dirty = true, frame = 0, follow = false, now = -1, hot = -1, goal = null, raf = 0, last = 0;
+  // Light tubes: dark at the root, bright at the tip, sides a little darker. No lamps needed, so it runs on weak phones.
+  const geo = new BoxGeometry(1, 1, 1, 1, 3, 1).translate(0, 0.5, 0.5), pos = geo.attributes.position, nor = geo.attributes.normal, shade = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) shade.fill((0.42 + 0.58 * pos.getY(i)) * (nor.getZ(i) > 0.5 ? 1 : nor.getY(i) > 0.5 ? 1 : 0.7), i * 3, i * 3 + 3);
+  geo.setAttribute('color', new BufferAttribute(shade, 3));
+  const tube = new MeshBasicMaterial({ vertexColors: true }), flat = new MeshBasicMaterial(), halo = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), f = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    f.addColorStop(0, '#ffffff'); f.addColorStop(0.35, '#ffffff55'); f.addColorStop(1, '#ffffff00'); g.fillStyle = f; g.fillRect(0, 0, 64, 64);
+    return new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, opacity: 0.2, blending: AdditiveBlending, depthWrite: false });
+  })();
+  const plane = new PlaneGeometry(1, 1).translate(0, 0.5, 0), base = new BoxGeometry(1, 0.09, 0.09).translate(0, 0, 0.05);
+  const needle = new Mesh(new BoxGeometry(0.05, 3, 0.05).translate(0, 1.5, 1.2), new MeshBasicMaterial({ color: '#fff' })); needle.position.y = R - 0.55; needle.visible = false; tilt.add(needle);
+  const wave = new InstancedMesh(geo, tube, 120); wave.visible = false; wave.frustumCulled = false; for (let i = 0; i < 120; i++) wave.setColorAt(i, new Color('#fff')); tilt.add(wave);
 
-  const place = (w, k) => {
-    o.position.set(w.x + w.wd / 2, (w.h * k) / 2, w.z); o.scale.set(w.wd, Math.max(0.02, w.h * k), w.d); o.updateMatrix();
-  };
-  const paint = (i, c) => { mesh.setColorAt(i, c); mesh.instanceColor.needsUpdate = true; dirty = true; };
-  let ready = false;
-  const wake = () => { dirty = true; if (ready && !raf) raf = requestAnimationFrame(tick); };
+  let mesh, glow, track, tags = [], W = [], born = [], total = 1, turns = 1, t0 = 0, now = -1, hot = -1, ready = false, raf = 0, last = 0, dirty = true, spin = 0, spinTo = 0, lean = [0, 0], leanTo = [0, 0], mid = [0, 0], isLive = false;
+  const o = new Object3D(), col = new Color(), wake = () => { dirty = true; if (ready && !raf) raf = requestAnimationFrame(tick); };
+  const angle = (s) => ((s - t0) / total) * TAU * turns * FULL, reach = () => (turns > 1 ? 1.15 : 2.1), gapOf = () => (turns > 1 ? 1.5 : 0);
+  const radius = (a) => R + (a / TAU) * gapOf() - (turns > 1 ? (turns - 1) * 0.4 : 0);
+  function put(m, i, w, k, wide, tall, deep) { o.position.set(Math.sin(w.a) * w.r, Math.cos(w.a) * w.r, 0); o.rotation.set(0, 0, -w.a); o.scale.set(wide, Math.max(0.01, tall * k), deep); o.updateMatrix(); m.setMatrixAt(i, o.matrix); }
+  function place(i, k) {
+    const w = W[i], big = i === now ? 1.18 : 1; put(mesh, i, w, k * big, w.wd * (i === now ? 1.6 : 1), w.h, w.d);
+    if (glow) put(glow, i, w, k, w.wd + 0.75, w.h + 0.7, 1);
+  }
+  const paint = (i) => { const w = W[i], c = i === now ? col.set('#ffffff') : col.copy(w.c).multiplyScalar(i === hot ? 1.35 : now >= 0 && i > now ? 0.36 : 1); mesh.setColorAt(i, c); glow?.setColorAt(i, c); mesh.instanceColor.needsUpdate = true; if (glow) glow.instanceColor.needsUpdate = true; };
 
-  function rowText(row, z, len) {
-    const c = document.createElement('canvas'), px = soft ? 24 : 46, g = c.getContext('2d');
-    c.width = Math.min(4096, len * px); c.height = 84 * (px / 46);
-    const k = c.width / len, z1 = px / 46;
-    let sec = null;
-    for (const w of row) {
-      g.fillStyle = '#ffffff'; g.font = `600 ${25 * z1}px "Red Hat Text Variable", system-ui, sans-serif`;
-      g.fillText(w.w, (w.x - row.x0) * k, 28 * z1, Math.max(12, (w.slot - 0.12) * k));
-      if (w.section !== sec) { sec = w.section; g.fillStyle = colors[sec] || '#fff'; g.font = `700 ${27 * z1}px "Red Hat Display Variable", system-ui, sans-serif`; g.fillText(w.first ? sec : '', (w.x - row.x0) * k, 66 * z1); }
-    }
-    const tex = new CanvasTexture(c); tex.colorSpace = SRGBColorSpace; tex.anisotropy = soft ? 1 : 8;
-    const m = new Mesh(new PlaneGeometry(len, (84 / 46)), new MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-    m.rotation.x = -Math.PI / 2; m.position.set(row.x0 + len / 2, 0.03, z + 2.35); return m;
+  function tag(text, color) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'), font = '700 44px "Anybody Variable", system-ui, sans-serif', lines = text.split(' '); g.font = font;
+    c.width = Math.ceil(Math.max(...lines.map((l) => g.measureText(l).width))) + 12; c.height = 50 * lines.length + 10; g.font = font; g.fillStyle = color; g.textAlign = 'center'; lines.forEach((l, i) => g.fillText(l, c.width / 2, 42 + i * 50));
+    const map = new CanvasTexture(c); map.colorSpace = SRGBColorSpace; const s = new Sprite(new SpriteMaterial({ map, transparent: true, depthTest: false })); s.userData = { w: c.width / 105, h: c.height / 105 }; return s;
   }
 
-  function set(report) {
-    if (mesh) { scene.remove(mesh); mesh.dispose(); }
-    for (const m of texts) { scene.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); }
-    const ws = report.units.flatMap((u, ui) => u.words.map((w, i) => ({ ...w, ui, section: u.section, head: i === 0 })));
-    const start = ws[0].s, dur = ws.at(-1).e - start, tall = canvas.clientWidth < canvas.clientHeight;
-    rowS = Math.max(5, Math.sqrt((dur * ROW) / X) * (tall ? 0.72 : 1.08));
-    const rows = [];
-    let row = null, rs = 0, sec;
-    for (const w of ws) {
-      if (!row || w.s - rs > rowS) { row = []; rows.push(row); rs = w.s; }
-      w.x = (w.s - rs) * X; w.wd = Math.max(0.22, (w.e - w.s) * X - 0.07); w.h = 0.7 + Math.max(0, Math.min(16, (w.st ?? -5) + 7)) * 0.27;
-      w.d = Math.max(0.5, Math.min(2.6, 1.5 + (w.db || 0) * 0.13)); w.first = w.section !== sec; sec = w.section; row.push(w);
-    }
-    const len = Math.max(...rows.map((r) => r.at(-1).x + r.at(-1).wd)) + 0.5, deep = rows.length * ROW;
-    rows.forEach((r, ri) => {
-      r.x0 = -len / 2;
-      r.forEach((w, i) => { w.x -= len / 2; w.z = ri * ROW - deep / 2 + 1.5; });
-      r.forEach((w, i) => { w.slot = (r[i + 1]?.x ?? len / 2 + 1) - w.x; });
+  // total lets a half-finished transcript fill only its share of the ring.
+  function set(report, length, fresh = true) {
+    for (const m of [mesh, glow, track]) if (m) { disc.remove(m); m.dispose(); }
+    for (const s of tags) { tilt.remove(s); s.material.map.dispose(); s.material.dispose(); }
+    const ws = report.units.flatMap((u) => u.words.map((w) => ({ ...w, section: u.section }))), had = fresh ? 0 : W.length, at = performance.now();
+    t0 = length ? 0 : ws[0].s; total = Math.max(length || 0, ws.at(-1).e - t0, 4); turns = clamp(Math.ceil(total / 150), 1, 4);
+    ws.forEach((w, i) => {
+      const next = ws[i + 1]?.s ?? w.e; w.a = angle((w.s + w.e) / 2); w.r = radius(w.a); const per = (TAU * turns * FULL * w.r) / total;
+      w.wd = Math.max(0.03, (w.e - w.s) * per * 0.86); w.span = Math.max(w.wd, (next - w.s) * per + 0.01); w.h = reach() * clamp(0.16 + ((w.st ?? -6) + 7) / 17, 0.1, 1); w.d = clamp(0.75 + (w.db || 0) * 0.1, 0.2, 1.7); w.c = new Color(colors[w.section] || '#6f6be0');
     });
-    W = ws; size = [len, deep];
-    mesh = new InstancedMesh(geo, mat, W.length); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
-    W.forEach((w, i) => { w.c = new Color(colors[w.section] || '#fff'); mesh.setColorAt(i, w.c); });
-    texts = rows.map((r, ri) => rowText(r, ri * ROW - deep / 2 + 1.5, len)); scene.add(mesh, ...texts);
-    const R = Math.max(len, deep) * 0.75, sc = sun.shadow.camera;
-    sun.position.set(-R * 0.55, R * 1.2, R * 0.35); Object.assign(sc, { left: -R, right: R, top: R, bottom: -R, near: 1, far: R * 4 }); sc.updateProjectionMatrix();
-    now = hot = -1; ball.visible = false; grow = still || soft ? 1 : 0; t0 = performance.now(); overview(true);
-    if (ready) wake(); else renderer.compileAsync(scene, cam).catch(() => {}).then(() => setTimeout(() => { ready = true; t0 = performance.now(); wake(); }));
+    W = ws; now = hot = -1; needle.visible = false;
+    const gapMs = Math.min(14, 1300 / W.length); born = W.map((_, i) => (still || soft || i < had ? 0 : at + (i - had) * gapMs));
+    mesh = new InstancedMesh(geo, tube, W.length); track = new InstancedMesh(base, flat, W.length); glow = soft ? null : new InstancedMesh(plane, halo, W.length);
+    for (const m of [mesh, track, glow]) if (m) m.frustumCulled = false;
+    W.forEach((w, i) => { paint(i); place(i, born[i] ? 0 : 1); put(track, i, { a: angle((w.s + (ws[i + 1]?.s ?? w.e)) / 2), r: w.r - 0.2 }, 1, w.span, 1, 1); track.setColorAt(i, w.c); });
+    tags = [];
+    if (turns === 1) for (let i = 0; i < W.length;) { let j = i; while (W[j + 1]?.section === W[i].section) j++; if (W[j].a - W[i].a > 0.2 && W[i].section !== 'skip' && labels()[W[i].section]) { const s = tag(labels()[W[i].section], colors[W[i].section]); s.userData.a = (W[i].a + W[j].a) / 2; tags.push(s); } i = j + 1; }
+    disc.add(mesh, track); if (tags.length) tilt.add(...tags); if (glow) disc.add(glow); mesh.computeBoundingSphere?.(); if (fresh) spin = spinTo = 0; layout();
   }
 
-  // Fit the whole pitch in the part of the canvas that the intro panel leaves free.
-  function overview(jump) {
-    const [l, t, r, b] = inset(), w = canvas.clientWidth, h = canvas.clientHeight, fw = Math.max(120, w - l - r), fh = Math.max(120, h - t - b);
-    const [len, deep] = size, tan = Math.tan((cam.fov * Math.PI) / 360), pitch = 0.95;
-    const dist = Math.max((len / 2 / tan) * (h / fw), ((deep * Math.sin(pitch)) / 2 / tan) * (h / fh)) * 1.02 + deep * 0.12;
-    const per = (2 * tan * dist) / h, cx = -((l - r) / 2) * per, cz = (((t - b) / 2) * -per) / Math.sin(pitch);
-    fly(new Vector3(cx, 0, cz), new Vector3(cx, Math.sin(pitch) * dist, cz + Math.cos(pitch) * dist), jump);
+  // Fit the ring into the part of the stage the side panels leave free, and tell the page where its centre is.
+  function layout() {
+    const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+    const [l, t, r, b] = inset(), fw = Math.max(160, w - l - r), fh = Math.max(160, h - t - b), out = (turns > 1 ? R + turns * 1.1 : R + reach() + 0.9), per = Math.max((out + (turns > 1 ? 0 : 1.6)) / (fw / 2), (out * 1.86) / fh), tan = Math.tan((cam.fov * Math.PI) / 360);
+    const dist = (per * h) / 2 / tan, cx = l + fw / 2, cy = t + fh / 2, grow = Math.min(1.3, Math.max(1, 30 * per)); for (const s of tags) s.scale.set(s.userData.w * grow, s.userData.h * grow, 1); mid = [cx, cy];
+    cam.position.set(-(cx - w / 2) * per, (cy - h / 2) * per, dist); cam.far = dist * 2; cam.updateProjectionMatrix();
+    onLayout(cx, cy, (radius(0) - 0.35) / per); wake();
   }
-  function fly(target, pos, jump) { if (jump || still) { ctl.target.copy(target); cam.position.copy(pos); goal = null; ctl.update(); } else goal = { target, pos }; wake(); }
-  function near(w) { const p = new Vector3(w.x + 2, 1.4, w.z), back = canvas.clientWidth < 700 ? 27 : 24; fly(p, new Vector3(p.x - 2, back * 0.95, p.z + back * 0.8)); }
 
-  // Weak GPUs: after a run of slow frames, drop resolution first, then shadows.
   let seen = 0, slow = 0, level = 0, prevTs = 0;
   function quality(ts) {
-    const ms = ts - prevTs; prevTs = ts;
-    if (level > 1 || ms > 4000) return;
-    seen++; if (ms > 36) slow++;
-    if (seen < 8) return;
-    if (slow > 5) { level++; if (level === 1) renderer.setPixelRatio(Math.min(1, devicePixelRatio)); else { renderer.setPixelRatio(0.75); sun.castShadow = false; } }
+    const ms = ts - prevTs; prevTs = ts; if (level > 1 || ms > 4000) return;
+    seen++; if (ms > 36) slow++; if (seen < 10) return;
+    if (slow > 6) { level++; if (level === 1 && glow) glow.visible = false; else renderer.setPixelRatio(Math.min(1, devicePixelRatio)); }
     seen = slow = 0;
   }
-
   function tick(ts) {
-    raf = -1; // busy: wake() inside this frame must not schedule a second one
-    const dt = Math.min(0.05, (ts - last) / 1000 || 0.016); last = ts;
-    if (grow < 1 && mesh) {
-      grow = Math.min(1, (performance.now() - t0) / 1500);
-      W.forEach((w, i) => { const k = Math.max(0, Math.min(1, grow * 2.2 - (i / W.length) * 1.2)); place(w, 1 - (1 - k) ** 3); mesh.setMatrixAt(i, o.matrix); });
-      mesh.instanceMatrix.needsUpdate = dirty = true; if (frame++ % 3 === 0) sun.shadow.needsUpdate = true;
-    } else if (grow === 1 && mesh) {
-      W.forEach((w, i) => { place(w, 1); mesh.setMatrixAt(i, o.matrix); }); mesh.instanceMatrix.needsUpdate = sun.shadow.needsUpdate = true; mesh.computeBoundingSphere(); grow = 2; dirty = true;
-    }
-    if (goal) {
-      const k = 1 - Math.exp(-dt * 4); ctl.target.lerp(goal.target, k); cam.position.lerp(goal.pos, k); dirty = true;
-      if (cam.position.distanceTo(goal.pos) < 0.05) goal = null;
-    }
-    const moved = ctl.update();
-    const again = dirty || moved;
-    if (again) { dirty = false; quality(ts); renderer.render(scene, cam); }
-    raf = again || goal || grow < 2 ? requestAnimationFrame(tick) : 0;
+    raf = -1; const dt = Math.min(0.05, (ts - last) / 1000 || 0.016), at = performance.now(); last = ts; let busy = false;
+    if (mesh) { let any = false; for (let i = 0; i < W.length; i++) if (born[i]) { const k = clamp((at - born[i]) / 520, 0, 1); place(i, 1 - (1 - k) ** 4); any = true; if (k === 1) born[i] = 0; else busy = true; } if (any) { mesh.instanceMatrix.needsUpdate = dirty = true; if (glow) glow.instanceMatrix.needsUpdate = true; } }
+    const e = still ? 1 : 1 - Math.exp(-dt * 7); if (Math.abs(spinTo - spin) > 0.0004) { spin += (spinTo - spin) * e; dirty = busy = true; }
+    for (const i of [0, 1]) if (Math.abs(leanTo[i] - lean[i]) > 0.0006) { lean[i] += (leanTo[i] - lean[i]) * e * 0.6; dirty = busy = true; }
+    // Labels stay upright and step aside by their own width, so they never sit on the bars.
+    for (const s of tags) { const a = s.userData.a - spin, x = Math.sin(a), y = Math.cos(a), r = R + reach() + 0.3; s.position.set(x * (r + s.scale.x / 2), y * (r + s.scale.y / 2), 0.6); }
+    disc.rotation.z = spin; tilt.rotation.set(-0.36 + lean[1], lean[0], 0);
+    if (dirty) { dirty = false; quality(ts); renderer.render(scene, cam); }
+    raf = busy || dirty ? requestAnimationFrame(tick) : 0;
   }
 
-  // Playback: a ball hops from word to word, and the camera travels with it when following.
   function time(t, playing) {
-    if (!mesh) return;
+    if (!mesh || isLive) return;
+    if (!t && !playing) { if (now >= 0) { const p = now; now = -1; W.forEach((_, i) => paint(i)); place(p, 1); mesh.instanceMatrix.needsUpdate = true; } needle.visible = false; spinTo = 0; return wake(); }
     let i = W.findIndex((w) => t < w.e); if (i < 0) i = W.length - 1;
-    const w = W[i], p = W[i - 1] && W[i - 1].z === w.z ? W[i - 1] : w, inWord = t >= w.s, k = inWord ? (t - w.s) / (w.e - w.s) : 0;
-    const gap = Math.max(0.01, w.s - p.e), g = inWord ? 1 : Math.max(0, Math.min(1, (t - p.e) / gap));
-    const x = inWord ? w.x + w.wd * k : p.x + p.wd + (w.x - p.x - p.wd) * g, y = inWord ? w.h : p.h + (w.h - p.h) * g;
-    ball.visible = true; ball.position.set(x, y + 0.45 + Math.sin(Math.PI * (inWord ? k : g)) * (inWord ? 0.7 : Math.min(2, gap * 2)), w.z);
-    if (i !== now) { if (now >= 0) paint(now, W[now].c); now = i; paint(i, new Color('#ffffff')); if (follow && playing) near(w); }
+    spinTo = angle(clamp(t, t0, t0 + total)); needle.visible = true; needle.position.y = radius(spinTo) - 0.55;
+    if (i !== now) { const p = now; now = i; if (p < 0) W.forEach((_, j) => paint(j)); else for (let j = Math.min(p, i); j <= Math.max(p, i); j++) paint(j); if (p >= 0) place(p, 1); if (!born[i]) place(i, 1); mesh.instanceMatrix.needsUpdate = true; if (glow) glow.instanceMatrix.needsUpdate = true; }
     wake();
   }
+  // While listening or recording, the ring shows the incoming sound itself.
+  function live(levels) {
+    isLive = !!levels; wave.visible = isLive; disc.visible = !isLive; for (const s of tags) s.visible = !isLive; needle.visible = false;
+    if (levels) for (let i = 0; i < 120; i++) { const v = levels[i < 60 ? i : 119 - i] ?? 0; put(wave, i, { a: ((i + 0.5) / 120) * TAU, r: R }, 1, 0.2, 0.08 + v * 2, 0.3 + v * 0.8); wave.setColorAt(i, col.setHSL(0.68 - v * 0.62, 0.95, 0.62)); }
+    wave.instanceMatrix.needsUpdate = wave.instanceColor.needsUpdate = true; wake();
+  }
 
-  const ray = new Raycaster(), m2 = new Vector2();
-  const hit = (e) => { const b = canvas.getBoundingClientRect(); m2.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(m2, cam); return mesh ? (ray.intersectObject(mesh)[0]?.instanceId ?? -1) : -1; };
-  let down = null;
-  canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; goal = null; wake(); });
+  const ray = new Raycaster(), m2 = new Vector2(), box = () => canvas.getBoundingClientRect();
+  const hit = (e) => { const b = box(); m2.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1); ray.setFromCamera(m2, cam); return mesh && !isLive ? (ray.intersectObject(mesh)[0]?.instanceId ?? -1) : -1; };
+  const turn = (e) => { const b = box(); return Math.atan2(e.clientX - b.left - mid[0], mid[1] - (e.clientY - b.top)); };
+  let down = null, was = 0;
+  canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; was = turn(e); try { canvas.setPointerCapture(e.pointerId); } catch {} });
   canvas.addEventListener('pointermove', (e) => {
-    if (e.buttons) { wake(); return; }
-    const i = hit(e); if (i === hot) { if (i >= 0) onHover(W[i], e); return; }
-    if (hot >= 0 && hot !== now) paint(hot, W[hot].c);
-    hot = i; if (i >= 0) paint(i, W[i].c.clone().lerp(new Color('#fff'), 0.5));
-    canvas.style.cursor = i >= 0 ? 'pointer' : 'grab'; onHover(i >= 0 ? W[i] : null, e); wake();
+    if (e.buttons && down) { let d = turn(e) - was; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; was = turn(e); if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) onScrub((-d / (TAU * turns * FULL)) * total); return; }
+    const i = hit(e); if (i !== hot) { const p = hot; hot = i; if (p >= 0) paint(p); if (i >= 0) paint(i); canvas.style.cursor = i >= 0 ? 'pointer' : 'grab'; wake(); } onHover(i >= 0 ? W[i] : null, e);
   });
-  canvas.addEventListener('pointerleave', () => onHover(null));
+  canvas.addEventListener('pointerleave', () => { onHover(null); });
   canvas.addEventListener('click', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 6) { const i = hit(e); if (i >= 0) onPick(W[i]); } });
-  ctl.addEventListener('change', wake);
-  const ro = new ResizeObserver(() => {
-    const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
-    renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); if (!follow) overview(true); wake();
-  });
-  ro.observe(canvas);
-
-  return {
-    set, time, overview: () => overview(),
-    follow(v) { follow = v; if (v && now >= 0) near(W[now]); else if (!v) overview(); },
-    zoom(k) { goal = null; cam.position.sub(ctl.target).multiplyScalar(k).add(ctl.target); wake(); },
-    hideBall() { ball.visible = false; if (now >= 0) { paint(now, W[now].c); now = -1; } wake(); },
-  };
+  if (!still && !soft && matchMedia('(hover:hover)').matches) canvas.parentElement.addEventListener('pointermove', (e) => { leanTo = [((e.clientX / innerWidth) - 0.5) * 0.3, ((e.clientY / innerHeight) - 0.5) * 0.18]; wake(); });
+  new ResizeObserver(() => { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); cam.aspect = w / h; layout(); }).observe(canvas);
+  setTimeout(() => { ready = true; wake(); });
+  return { set, time, live, layout };
 }
