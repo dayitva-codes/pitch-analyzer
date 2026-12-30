@@ -7,10 +7,10 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function createScene(canvas, { colors, labels, onPick, onHover, onScrub, inset, onLayout }) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const probe = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
-  const gpu = probe && probe.getParameter(probe.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? probe.RENDERER), soft = !probe || /swiftshader|llvmpipe|software|basic render/i.test(gpu);
-  probe?.getExtension('WEBGL_lose_context')?.loseContext();
-  const renderer = new WebGLRenderer({ canvas, antialias: !soft, alpha: true });
+  // Without a graphics chip the browser refuses this first request. Then draw a simpler ring.
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, failIfMajorPerformanceCaveat: true });
+  const gpu = gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER), soft = !gl || /swiftshader|llvmpipe|software|basic render/i.test(gpu);
+  const renderer = new WebGLRenderer(gl ? { canvas, context: gl, alpha: true } : { canvas, alpha: true });
   renderer.setPixelRatio(soft ? 1 : Math.min(devicePixelRatio, 2));
   const scene = new Scene(), cam = new PerspectiveCamera(30, 1, 1, 200), tilt = new Group(), disc = new Group();
   scene.add(tilt); tilt.add(disc); canvas.style.touchAction = 'pan-y';

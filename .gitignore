@@ -3,3 +3,4 @@ dist
 .vercel
 data
 *.wav
+__pycache__

@@ -1,13 +1,13 @@
 {
   "name": "pitch-analyzer",
   "private": true,
-  "version": "2.0.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test && python3 -m unittest discover -s tests"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
@@ -18,6 +18,7 @@
   },
   "devDependencies": {
     "@vite-pwa/assets-generator": "2.0.0",
+    "pyodide": "314.0.8",
     "vite": "8.4.6",
     "vite-plugin-pwa": "2.0.0"
   }
