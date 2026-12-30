@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pitch Analyzer: see how your pitch sounds</title>
+<meta name="description" content="Upload or record a startup pitch in English, Hindi or Hinglish. See every word in 3D, get section scores with quoted evidence and three fixes. Audio stays on your device.">
+<meta name="theme-color" content="#1f3fe0">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="brand">Pitch Analyzer</a>
+  <nav>
+    <button id="install" hidden>Install app</button>
+    <button id="openLib">My pitches</button>
+  </nav>
+</header>
+<main>
+  <section id="stage" aria-label="3D view of the pitch">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <div id="intro">
+      <h1>See how your pitch sounds</h1>
+      <p>Each block is a word. Taller is higher pitch, deeper is louder, gaps are pauses.</p>
+      <form id="start">
+        <label for="lang">Language you speak</label>
+        <select id="lang"></select>
+        <label class="tick"><input type="checkbox" id="consent"> This is my voice, or I have the speaker’s permission</label>
+        <div class="go">
+          <button type="button" id="pick" class="main">Choose a recording</button>
+          <button type="button" id="rec">Record now</button>
+        </div>
+        <input type="file" id="file" accept="audio/*,video/*" hidden>
+        <p id="msg" role="alert"></p>
+        <p class="small">Audio stays on this device. The first run downloads a speech model once.</p>
+      </form>
+      <div id="busy" hidden>
+        <p id="stepName" role="status"></p>
+        <div class="bar"><i id="stepBar"></i></div>
+        <p id="stepText" class="small"></p>
+        <button type="button" id="stop">Cancel</button>
+      </div>
+    </div>
+    <div id="tip3d" hidden></div>
+    <div id="player">
+      <button id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
+      <output id="clock">0:00</output>
+      <input type="range" id="seek" min="0" max="100" step="0.01" value="0" aria-label="Position in the pitch">
+      <button id="follow" aria-pressed="true">Follow</button>
+      <span class="zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></span>
+    </div>
+  </section>
+  <article id="report" aria-live="off"></article>
+</main>
+<footer><p>Scores show how clear and well delivered a pitch is. They cannot tell you whether you will get funded.</p></footer>
+
+<dialog id="lib" aria-labelledby="libTitle">
+  <form method="dialog"><h2 id="libTitle">My pitches</h2><button aria-label="Close">Close</button></form>
+  <div id="libList"></div>
+  <div id="study"></div>
+  <p class="row"><button id="exportAll">Export all as JSON</button><button id="importBtn">Import JSON</button><input type="file" id="importFile" accept="application/json,.json" hidden></p>
+</dialog>
+
+<dialog id="ai" aria-labelledby="aiTitle">
+  <form method="dialog"><h2 id="aiTitle">Score with Claude</h2><button aria-label="Close">Close</button></form>
+  <p>The built-in score is a fixed checklist. Claude reads for meaning, scoring each criterion three times and keeping the middle result.</p>
+  <p>This sends the transcript and voice tags to Anthropic, never the audio. It makes 15 calls, roughly $0.20 for a three-minute pitch, billed to your key.</p>
+  <label for="key">Anthropic API key</label>
+  <input id="key" type="password" autocomplete="off" spellcheck="false">
+  <p class="small">Kept in memory only and forgotten when you close this tab.</p>
+  <p id="aiMsg" role="status"></p>
+  <button id="aiGo" class="main">Score this pitch</button>
+</dialog>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
